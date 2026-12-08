@@ -19,7 +19,7 @@ pub fn spawn_monitor(app: AppHandle, pm: Arc<ProcessManager>) {
                 if had_active {
                     had_active = false;
                     let snapshot = pm.get_snapshot();
-                    crate::tray::update_tray_badge(&app, snapshot.running_count);
+                    crate::tray::update_tray_display(&app, &snapshot);
                     let _ = app.emit("dashboard-metrics", &snapshot);
                 }
                 thread::sleep(Duration::from_secs(2));
@@ -106,7 +106,7 @@ pub fn spawn_monitor(app: AppHandle, pm: Arc<ProcessManager>) {
 
             pm.update_metrics(metrics_update);
             let snapshot = pm.get_snapshot();
-            crate::tray::update_tray_badge(&app, snapshot.running_count);
+            crate::tray::update_tray_display(&app, &snapshot);
             let _ = app.emit("dashboard-metrics", &snapshot);
 
             thread::sleep(Duration::from_secs(2));
@@ -141,6 +141,65 @@ fn query_listening_ports(pids: &[u32]) -> HashMap<u32, Vec<PortInfo>> {
 #[cfg(not(unix))]
 fn query_listening_ports(_pids: &[u32]) -> HashMap<u32, Vec<PortInfo>> {
     HashMap::new()
+}
+
+#[cfg(unix)]
+pub fn kill_port(port: u16) -> Result<Vec<u32>, String> {
+    if port == 0 {
+        return Err("端口号必须大于 0".to_string());
+    }
+    let listen_spec = format!("-iTCP:{}", port);
+    let mut output = Command::new("lsof")
+        .args(["-nP", &listen_spec, "-sTCP:LISTEN", "-t"])
+        .output()
+        .map_err(|e| format!("执行 lsof 失败: {}", e))?;
+
+    let mut stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if stdout.is_empty() {
+        let any_spec = format!("-i:{}", port);
+        output = Command::new("lsof")
+            .args(["-nP", &any_spec, "-t"])
+            .output()
+            .map_err(|e| format!("执行 lsof 失败: {}", e))?;
+        stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    }
+
+    let self_pid = std::process::id();
+    let mut pids: Vec<u32> = stdout
+        .lines()
+        .filter_map(|line| line.trim().parse::<u32>().ok())
+        .filter(|&pid| pid != self_pid)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+
+    if pids.is_empty() {
+        return Err(format!("端口 {} 当前没有被其他进程占用", port));
+    }
+
+    for &pid in &pids {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+
+    thread::sleep(Duration::from_millis(120));
+
+    for &pid in &pids {
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+
+    Ok(pids)
+}
+
+#[cfg(not(unix))]
+pub fn kill_port(_port: u16) -> Result<Vec<u32>, String> {
+    Err("当前平台暂不支持按端口杀死进程".to_string())
 }
 
 pub fn parse_lsof_pn_output(output: &str) -> HashMap<u32, Vec<PortInfo>> {

@@ -38,10 +38,62 @@ export interface CommandConfig {
   updatedAt: number;
 }
 
+export interface GlobalShortcutConfig {
+  toggleTrayPopover?: string | null;
+  cycleTrayScript?: string | null;
+  showMainWindow?: string | null;
+  stopAll?: string | null;
+}
+
+export type AbGroupState = "idle" | "running" | "stopping";
+
+export interface ScriptAbGroup {
+  id: string;
+  name: string;
+  description: string;
+  projectId?: string | null;
+  cwd: string;
+  useShell: boolean;
+  env: EnvVar[];
+  color?: string | null;
+  startCommand: string;
+  startArgs: string;
+  startLabel: string;
+  stopCommand: string;
+  stopArgs: string;
+  stopLabel: string;
+  state: AbGroupState;
+  toggleShortcut?: string | null;
+  startShortcut?: string | null;
+  stopShortcut?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TrayScriptShortcut {
+  id: string;
+  shortcut: string;
+  targetType: "custom" | "package_script" | "ab_group" | string;
+  targetId: string;
+}
+
+export interface TrayPopoverConfig {
+  showSearch: boolean;
+  showAbGroups: boolean;
+  showQuickLaunch: boolean;
+  inAppCycleKey: string;
+  inAppCycleMode: "tab" | "script" | string;
+  scriptShortcuts: TrayScriptShortcut[];
+}
+
 export interface AppStoreData {
   projects: Project[];
   commands: CommandConfig[];
   notifyOnFinish?: boolean;
+  colorLabels?: Record<string, string>;
+  shortcuts?: GlobalShortcutConfig;
+  scriptGroups?: ScriptAbGroup[];
+  trayConfig?: TrayPopoverConfig;
 }
 
 export type RunStatus = "running" | "stopped" | "exited" | "failed";

@@ -13,6 +13,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import type { DashboardSnapshot, PortInfo, RunInstanceInfo } from "../types";
@@ -51,6 +52,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [query, setQuery] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [copiedPort, setCopiedPort] = useState<string | null>(null);
+  const [portInput, setPortInput] = useState("");
+  const [killingPort, setKillingPort] = useState(false);
+  const [portFeedback, setPortFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
 
   useEffect(() => {
     if (snapshot.runningCount === 0) return;
@@ -111,6 +117,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const handleKillPort = async (portNum?: number) => {
+    const raw = portNum ?? Number(portInput.trim());
+    if (!Number.isInteger(raw) || raw < 1 || raw > 65535) {
+      setPortFeedback({ ok: false, text: "请输入有效端口号 (1-65535)" });
+      setTimeout(() => setPortFeedback(null), 3500);
+      return;
+    }
+    setKillingPort(true);
+    try {
+      const pids = await api.killPort(raw);
+      if (!portNum) setPortInput("");
+      setPortFeedback({
+        ok: true,
+        text: `已释放端口 :${raw}（终止 PID: ${pids.join(", ")}）`,
+      });
+      setTimeout(() => setPortFeedback(null), 4000);
+    } catch (err) {
+      setPortFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+      setTimeout(() => setPortFeedback(null), 4500);
+    } finally {
+      setKillingPort(false);
+    }
+  };
+
   const statusBadge = (run: RunInstanceInfo) => {
     switch (run.status) {
       case "running":
@@ -155,6 +188,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={portInput}
+              onChange={(e) => setPortInput(e.target.value.replace(/[^\d]/g, ""))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleKillPort();
+                }
+              }}
+              placeholder="端口号"
+              className="px-2 py-1 w-20 rounded-md text-xs font-mono bg-[var(--cp-bg-elevated)] border border-[var(--cp-border-default)] focus:border-rose-500 text-[var(--cp-text-primary)] placeholder:text-[var(--cp-text-faint)] focus:outline-none transition-colors"
+            />
+            <button
+              type="button"
+              disabled={killingPort || !portInput.trim()}
+              onClick={() => handleKillPort()}
+              title="杀死占用指定端口的进程"
+              className="px-2 py-1 rounded-md text-[11px] font-medium text-rose-600 dark:text-rose-400 bg-rose-500/8 border border-rose-500/25 hover:bg-rose-500/15 disabled:opacity-40 transition-colors whitespace-nowrap"
+            >
+              {killingPort ? "释放中..." : "杀端口"}
+            </button>
+          </div>
+
           <div className="relative">
             <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--cp-text-muted)]" />
             <input
@@ -212,6 +271,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* 主体内容 */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+        {portFeedback && (
+          <div
+            className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+              portFeedback.ok
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300"
+            }`}
+          >
+            <span>{portFeedback.text}</span>
+            <button
+              onClick={() => setPortFeedback(null)}
+              className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* 4张高密度汇总条 */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="cp-card px-3.5 py-2.5 rounded-lg flex items-center justify-between gap-2">
@@ -353,6 +429,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               ) : (
                                 <Copy className="w-2.5 h-2.5" />
                               )}
+                            </button>
+                            <button
+                              onClick={() => handleKillPort(p.port)}
+                              title={`杀死占用端口 :${p.port} 的进程`}
+                              className="px-1 py-0.5 text-[var(--cp-text-muted)] hover:text-rose-500 hover:bg-rose-500/12 border-l border-[var(--cp-accent-border)] transition-colors shrink-0"
+                            >
+                              <X className="w-2.5 h-2.5" />
                             </button>
                           </div>
                         ))}

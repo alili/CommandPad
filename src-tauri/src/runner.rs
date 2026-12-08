@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use uuid::Uuid;
 
@@ -281,14 +281,37 @@ impl ProcessManager {
                             if notify_flag.load(Ordering::SeqCst) {
                                 send_finish_notification(&app_clone, &info, ended);
                             }
+                            if let Some(st) = app_clone.try_state::<crate::AppState>() {
+                                if info.source_type == "ab_group_stop" {
+                                    if let Ok(groups) =
+                                        st.store.set_script_group_state(&info.source_id, "idle")
+                                    {
+                                        let _ = app_clone.emit("script-groups-changed", &groups);
+                                    }
+                                } else if info.source_type == "ab_group_start"
+                                    && matches!(
+                                        info.status,
+                                        RunStatus::Failed | RunStatus::Stopped
+                                    )
+                                {
+                                    if let Some(grp) = st.store.get_script_group(&info.source_id) {
+                                        if grp.state == "running" {
+                                            if let Ok(groups) = st
+                                                .store
+                                                .set_script_group_state(&info.source_id, "idle")
+                                            {
+                                                let _ =
+                                                    app_clone.emit("script-groups-changed", &groups);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        let active_count = runs_ref
-                            .lock()
-                            .unwrap()
-                            .values()
-                            .filter(|p| p.info.status == RunStatus::Running)
-                            .count();
-                        crate::tray::update_tray_badge(&app_clone, active_count);
+                        if let Some(st) = app_clone.try_state::<crate::AppState>() {
+                            let snap = st.pm.get_snapshot();
+                            crate::tray::update_tray_display(&app_clone, &snap);
+                        }
                         break;
                     }
                     Ok(None) => continue,
@@ -298,7 +321,7 @@ impl ProcessManager {
         });
 
         let _ = app.emit("command-status", &info);
-        crate::tray::update_tray_badge(app, self.active_root_pids().len());
+        crate::tray::update_tray_display(app, &self.get_snapshot());
         Ok(info)
     }
 

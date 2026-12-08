@@ -1,14 +1,16 @@
 mod models;
 mod monitor;
 mod runner;
+mod shortcuts;
 mod store;
 mod tray;
 
 use models::{
-    AppStoreData, CommandConfig, DashboardSnapshot, LogLine, PackageManager, Project,
-    RunInstanceInfo, StartCommandPayload,
+    AppStoreData, CommandConfig, DashboardSnapshot, GlobalShortcutConfig, LogLine, PackageManager,
+    Project, RunInstanceInfo, ScriptAbGroup, StartCommandPayload, TrayPopoverConfig,
 };
 use runner::ProcessManager;
+use std::collections::HashMap;
 use std::sync::Arc;
 use store::StoreManager;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
@@ -78,17 +80,25 @@ fn start_command(
     state: State<'_, AppState>,
     payload: StartCommandPayload,
 ) -> Result<RunInstanceInfo, String> {
-    state.pm.start_command(&app, payload)
+    let info = state.pm.start_command(&app, payload)?;
+    let snap = state.pm.get_snapshot();
+    tray::update_tray_display(&app, &snap);
+    Ok(info)
 }
 
 #[tauri::command]
-fn stop_command(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
-    state.pm.stop_command(&run_id)
+fn stop_command(app: AppHandle, state: State<'_, AppState>, run_id: String) -> Result<(), String> {
+    state.pm.stop_command(&run_id)?;
+    let snap = state.pm.get_snapshot();
+    tray::update_tray_display(&app, &snap);
+    Ok(())
 }
 
 #[tauri::command]
-fn stop_all_commands(state: State<'_, AppState>) {
+fn stop_all_commands(app: AppHandle, state: State<'_, AppState>) {
     state.pm.stop_all();
+    let snap = state.pm.get_snapshot();
+    tray::update_tray_display(&app, &snap);
 }
 
 #[tauri::command]
@@ -139,7 +149,17 @@ fn set_notify_on_finish(
 }
 
 #[tauri::command]
-fn show_main_window(app: AppHandle, focus_run_id: Option<String>) {
+fn set_color_labels(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    color_labels: HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    let saved = state.store.set_color_labels(color_labels)?;
+    let _ = app.emit("color-labels-changed", &saved);
+    Ok(saved)
+}
+
+pub fn show_main_window_internal(app: &AppHandle, focus_run_id: Option<String>) {
     if let Some(popover) = app.get_webview_window("tray-popover") {
         let _ = popover.hide();
     }
@@ -151,6 +171,108 @@ fn show_main_window(app: AppHandle, focus_run_id: Option<String>) {
             let _ = main_win.emit("focus-run-console", run_id);
         }
     }
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle, focus_run_id: Option<String>) {
+    show_main_window_internal(&app, focus_run_id);
+}
+
+#[tauri::command]
+fn set_shortcuts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    shortcuts: GlobalShortcutConfig,
+) -> Result<GlobalShortcutConfig, String> {
+    let saved = state.store.set_shortcuts(shortcuts)?;
+    shortcuts::sync_global_shortcuts(&app, &state.store)?;
+    let _ = app.emit("shortcuts-changed", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn save_script_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group: ScriptAbGroup,
+) -> Result<ScriptAbGroup, String> {
+    let saved = state.store.save_script_group(group)?;
+    shortcuts::sync_global_shortcuts(&app, &state.store)?;
+    let groups = state.store.get_store().script_groups;
+    let _ = app.emit("script-groups-changed", &groups);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_script_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<(), String> {
+    state.store.delete_script_group(&group_id)?;
+    let _ = shortcuts::sync_global_shortcuts(&app, &state.store);
+    let groups = state.store.get_store().script_groups;
+    let _ = app.emit("script-groups-changed", &groups);
+    Ok(())
+}
+
+#[tauri::command]
+fn start_ab_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<ScriptAbGroup>, String> {
+    shortcuts::start_ab_group(&app, &state.store, &state.pm, &group_id)
+}
+
+#[tauri::command]
+fn stop_ab_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<ScriptAbGroup>, String> {
+    shortcuts::stop_ab_group(&app, &state.store, &state.pm, &group_id)
+}
+
+#[tauri::command]
+fn toggle_ab_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<ScriptAbGroup>, String> {
+    shortcuts::toggle_ab_group(&app, &state.store, &state.pm, &group_id)
+}
+
+#[tauri::command]
+fn cycle_tray_script(app: AppHandle) {
+    tray::cycle_tray_script(&app);
+}
+
+#[tauri::command]
+fn set_tray_active_run(app: AppHandle, state: State<'_, AppState>, run_id: Option<String>) {
+    let snap = state.pm.get_snapshot();
+    tray::set_active_tray_run_id(&app, run_id, &snap);
+}
+
+#[tauri::command]
+fn get_tray_active_run() -> Option<String> {
+    tray::get_active_tray_run_id()
+}
+
+#[tauri::command]
+fn kill_port(port: u16) -> Result<Vec<u32>, String> {
+    monitor::kill_port(port)
+}
+
+#[tauri::command]
+fn set_tray_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: TrayPopoverConfig,
+) -> Result<TrayPopoverConfig, String> {
+    let saved = state.store.set_tray_config(config)?;
+    let _ = app.emit("tray-config-changed", &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -172,6 +294,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    shortcuts::handle_shortcut_event(app, shortcut, event.state());
+                })
+                .build(),
+        )
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -182,6 +311,9 @@ pub fn run() {
 
             monitor::spawn_monitor(app.handle().clone(), pm.clone());
             tray::setup_tray(app)?;
+            if let Err(err) = shortcuts::sync_global_shortcuts(app.handle(), &store) {
+                eprintln!("[CommandPad] 初始化全局快捷键部分失败: {}", err);
+            }
 
             app.manage(AppState { store, pm });
             Ok(())
@@ -216,6 +348,18 @@ pub fn run() {
             remove_run,
             clear_finished_runs,
             set_notify_on_finish,
+            set_color_labels,
+            set_shortcuts,
+            save_script_group,
+            delete_script_group,
+            start_ab_group,
+            stop_ab_group,
+            toggle_ab_group,
+            cycle_tray_script,
+            set_tray_active_run,
+            get_tray_active_run,
+            kill_port,
+            set_tray_config,
             show_main_window,
             hide_tray_popover,
             quit_app,

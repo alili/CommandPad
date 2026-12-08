@@ -1,19 +1,28 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Activity,
   Bell,
   BellOff,
+  ChevronDown,
+  ChevronRight,
   FolderGit2,
+  Keyboard,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Play,
   Plus,
   RefreshCw,
+  Square,
   Sun,
   Terminal,
   Trash2,
 } from "lucide-react";
-import type { Project, RunInstanceInfo } from "../types";
+import type {
+  Project,
+  ProjectScript,
+  RunInstanceInfo,
+} from "../types";
 
 export type ActiveNav =
   | { type: "dashboard" }
@@ -29,7 +38,10 @@ interface SidebarProps {
   onImportProject: () => void;
   onRefreshProject: (projectId: string) => void;
   onDeleteProject: (projectId: string) => void;
+  onRunProjectScript: (project: Project, script: ProjectScript) => void;
+  onStopRun: (runId: string) => void;
   onNewCommand: () => void;
+  onOpenShortcuts: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   notifyOnFinish: boolean;
@@ -47,7 +59,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onImportProject,
   onRefreshProject,
   onDeleteProject,
+  onRunProjectScript,
+  onStopRun,
   onNewCommand,
+  onOpenShortcuts,
   theme,
   onToggleTheme,
   notifyOnFinish,
@@ -55,10 +70,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
 }) => {
-  const runningCount = runs.filter((r) => r.status === "running").length;
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+
+  const runningRuns = runs.filter((r) => r.status === "running");
+  const runningCount = runningRuns.length;
 
   const isProjectRunning = (projectId: string) =>
-    runs.some((r) => r.status === "running" && r.projectId === projectId);
+    runningRuns.some((r) => r.projectId === projectId);
+
+  const getScriptRunningInstance = (projectId: string, scriptName: string) =>
+    runningRuns.find(
+      (r) =>
+        r.sourceType === "package_script" &&
+        r.sourceId === `${projectId}::${scriptName}`
+    );
+
+  const toggleProjectExpand = (projectId: string) => {
+    setExpandedProjectIds((prev) => ({
+      ...prev,
+      [projectId]: !prev[projectId],
+    }));
+  };
 
   return (
     <aside
@@ -164,10 +197,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
       ) : (
-        <div className="mt-4 px-3 flex items-center justify-between gap-1">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--cp-text-muted)] whitespace-nowrap truncate">
-            项目 (package.json)
-          </span>
+        <div className="mt-4 px-2.5 flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={() => setProjectsExpanded((v) => !v)}
+            className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--cp-text-muted)] hover:text-[var(--cp-text-primary)] whitespace-nowrap truncate"
+          >
+            {projectsExpanded ? (
+              <ChevronDown className="w-3 h-3 shrink-0" />
+            ) : (
+              <ChevronRight className="w-3 h-3 shrink-0" />
+            )}
+            <span>项目组 ({projects.length})</span>
+          </button>
           <button
             onClick={onImportProject}
             title="导入项目文件夹"
@@ -179,7 +221,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <div className={`flex-1 overflow-y-auto ${collapsed ? "px-1.5" : "px-2"} py-1.5 space-y-0.5`}>
-        {projects.length === 0 ? (
+        {!collapsed && !projectsExpanded ? null : projects.length === 0 ? (
           !collapsed && (
             <div className="mx-1 px-2.5 py-4 rounded-lg border border-dashed border-[var(--cp-border-default)] bg-[var(--cp-bg-elevated)]/60 text-center">
               <p className="text-[11px] text-[var(--cp-text-muted)] mb-1.5">
@@ -198,67 +240,134 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isSelected =
               activeNav.type === "project" && activeNav.projectId === proj.id;
             const running = isProjectRunning(proj.id);
+            const isExpanded = !!expandedProjectIds[proj.id];
             return (
-              <div
-                key={proj.id}
-                title={proj.name}
-                onClick={() => onSelectNav({ type: "project", projectId: proj.id })}
-                className={`group flex items-center ${
-                  collapsed ? "justify-center px-1.5" : "justify-between px-2.5"
-                } py-1.5 rounded-md text-xs cursor-pointer transition-colors relative ${
-                  isSelected
-                    ? "bg-[var(--cp-accent-soft)] text-[var(--cp-accent-text)] shadow-[inset_0_0_0_1px_var(--cp-accent-border)]"
-                    : "text-[var(--cp-text-secondary)] hover:bg-[var(--cp-bg-subtle)] hover:text-[var(--cp-text-primary)]"
-                }`}
-              >
-                {isSelected && !collapsed && (
-                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--cp-accent)]" />
-                )}
-                {collapsed ? (
-                  <>
-                    <FolderGit2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                    {running && (
-                      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-2 min-w-0">
+              <div key={proj.id} className="space-y-0.5">
+                <div
+                  title={proj.name}
+                  onClick={() => onSelectNav({ type: "project", projectId: proj.id })}
+                  className={`group flex items-center ${
+                    collapsed ? "justify-center px-1.5" : "justify-between px-2"
+                  } py-1.5 rounded-md text-xs cursor-pointer transition-colors relative ${
+                    isSelected
+                      ? "bg-[var(--cp-accent-soft)] text-[var(--cp-accent-text)] shadow-[inset_0_0_0_1px_var(--cp-accent-border)]"
+                      : "text-[var(--cp-text-secondary)] hover:bg-[var(--cp-bg-subtle)] hover:text-[var(--cp-text-primary)]"
+                  }`}
+                >
+                  {isSelected && !collapsed && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--cp-accent)]" />
+                  )}
+                  {collapsed ? (
+                    <>
                       <FolderGit2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                      <span className="truncate font-medium">{proj.name}</span>
                       {running && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+                        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                       )}
-                    </div>
-
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <span className="text-[10px] text-[var(--cp-text-muted)] font-mono tabular-nums group-hover:hidden">
-                        {proj.scripts.length}
-                      </span>
-                      <div className="hidden group-hover:flex items-center gap-0.5">
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-1 min-w-0">
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onRefreshProject(proj.id);
+                            toggleProjectExpand(proj.id);
                           }}
-                          title="重新解析 package.json"
-                          className="p-0.5 rounded hover:bg-[var(--cp-bg-elevated)] text-[var(--cp-text-muted)] hover:text-[var(--cp-text-primary)]"
+                          title={isExpanded ? "收起脚本列表" : "展开脚本列表"}
+                          className="p-0.5 rounded hover:bg-[var(--cp-bg-elevated)] text-[var(--cp-text-muted)] shrink-0"
                         >
-                          <RefreshCw className="w-3 h-3" />
+                          {isExpanded ? (
+                            <ChevronDown className="w-3 h-3" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3" />
+                          )}
                         </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteProject(proj.id);
-                          }}
-                          title="移除项目"
-                          className="p-0.5 rounded hover:bg-rose-500/15 text-[var(--cp-text-muted)] hover:text-rose-500"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
+                        <FolderGit2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                        <span className="truncate font-medium ml-0.5">{proj.name}</span>
+                        {running && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+                        )}
                       </div>
-                    </div>
-                  </>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <span className="text-[10px] text-[var(--cp-text-muted)] font-mono tabular-nums group-hover:hidden">
+                          {proj.scripts.length}
+                        </span>
+                        <div className="hidden group-hover:flex items-center gap-0.5">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRefreshProject(proj.id);
+                            }}
+                            title="重新解析 package.json"
+                            className="p-0.5 rounded hover:bg-[var(--cp-bg-elevated)] text-[var(--cp-text-muted)] hover:text-[var(--cp-text-primary)]"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteProject(proj.id);
+                            }}
+                            title="移除项目"
+                            className="p-0.5 rounded hover:bg-rose-500/15 text-[var(--cp-text-muted)] hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {!collapsed && isExpanded && proj.scripts.length > 0 && (
+                  <div className="ml-4 pl-2 border-l border-[var(--cp-border-subtle)] space-y-0.5">
+                    {proj.scripts.map((s) => {
+                      const runInfo = getScriptRunningInstance(proj.id, s.name);
+                      return (
+                        <div
+                          key={s.name}
+                          onClick={() => onSelectNav({ type: "project", projectId: proj.id })}
+                          title={s.script}
+                          className="group flex items-center justify-between gap-1 px-2 py-1 rounded-md text-[11px] text-[var(--cp-text-muted)] hover:bg-[var(--cp-bg-subtle)] hover:text-[var(--cp-text-primary)] cursor-pointer transition-colors"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0 font-mono">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                runInfo
+                                  ? "bg-emerald-500 animate-pulse"
+                                  : "bg-[var(--cp-text-faint)]/60"
+                              }`}
+                            />
+                            <span className="truncate">{s.name}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (runInfo) {
+                                onStopRun(runInfo.runId);
+                              } else {
+                                onRunProjectScript(proj, s);
+                              }
+                            }}
+                            title={runInfo ? "停止脚本" : "运行脚本"}
+                            className={`p-0.5 rounded transition-colors shrink-0 ${
+                              runInfo
+                                ? "text-rose-500 hover:bg-rose-500/15"
+                                : "hidden group-hover:inline-flex text-[var(--cp-accent-text)] hover:bg-[var(--cp-accent-soft)]"
+                            }`}
+                          >
+                            {runInfo ? (
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                            ) : (
+                              <Play className="w-2.5 h-2.5 fill-current" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             );
@@ -281,6 +390,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <Plus className="w-3.5 h-3.5 shrink-0" />
           {!collapsed && <span>新建指令</span>}
+        </button>
+        <button
+          onClick={onOpenShortcuts}
+          title="快捷键与状态栏弹窗配置"
+          className={`${
+            collapsed ? "w-full flex items-center justify-center" : ""
+          } p-1.5 rounded-md border border-[var(--cp-border-default)] bg-[var(--cp-bg-surface)] text-[var(--cp-text-secondary)] hover:bg-[var(--cp-bg-subtle)] hover:text-[var(--cp-text-primary)] transition-colors shrink-0`}
+        >
+          <Keyboard className="w-3.5 h-3.5" />
         </button>
         <button
           onClick={onToggleNotify}

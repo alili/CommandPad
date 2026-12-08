@@ -6,11 +6,14 @@ import type {
   AppStoreData,
   CommandConfig,
   DashboardSnapshot,
+  GlobalShortcutConfig,
   LogLine,
   PackageManager,
   Project,
   RunInstanceInfo,
+  ScriptAbGroup,
   StartCommandPayload,
+  TrayPopoverConfig,
 } from "../types";
 
 export const api = {
@@ -37,6 +40,27 @@ export const api = {
   clearFinishedRuns: () => invoke<void>("clear_finished_runs"),
   setNotifyOnFinish: (enabled: boolean) =>
     invoke<boolean>("set_notify_on_finish", { enabled }),
+  setColorLabels: (colorLabels: Record<string, string>) =>
+    invoke<Record<string, string>>("set_color_labels", { colorLabels }),
+  setShortcuts: (shortcuts: GlobalShortcutConfig) =>
+    invoke<GlobalShortcutConfig>("set_shortcuts", { shortcuts }),
+  saveScriptGroup: (group: ScriptAbGroup) =>
+    invoke<ScriptAbGroup>("save_script_group", { group }),
+  deleteScriptGroup: (groupId: string) =>
+    invoke<void>("delete_script_group", { groupId }),
+  startAbGroup: (groupId: string) =>
+    invoke<ScriptAbGroup[]>("start_ab_group", { groupId }),
+  stopAbGroup: (groupId: string) =>
+    invoke<ScriptAbGroup[]>("stop_ab_group", { groupId }),
+  toggleAbGroup: (groupId: string) =>
+    invoke<ScriptAbGroup[]>("toggle_ab_group", { groupId }),
+  cycleTrayScript: () => invoke<void>("cycle_tray_script"),
+  setTrayActiveRun: (runId: string | null) =>
+    invoke<void>("set_tray_active_run", { runId }),
+  getTrayActiveRun: () => invoke<string | null>("get_tray_active_run"),
+  killPort: (port: number) => invoke<number[]>("kill_port", { port }),
+  setTrayConfig: (config: TrayPopoverConfig) =>
+    invoke<TrayPopoverConfig>("set_tray_config", { config }),
 
   pickDirectory: async (title = "选择文件夹"): Promise<string | null> => {
     const selected = await openDialog({
@@ -66,4 +90,28 @@ export const api = {
 
   onMetrics: (cb: (snapshot: DashboardSnapshot) => void): Promise<UnlistenFn> =>
     listen<DashboardSnapshot>("dashboard-metrics", (e) => cb(e.payload)),
+
+  onColorLabelsChanged: (cb: (colorLabels: Record<string, string>) => void): Promise<UnlistenFn> =>
+    listen<Record<string, string>>("color-labels-changed", (e) => cb(e.payload)),
+
+  onShortcutsChanged: (cb: (shortcuts: GlobalShortcutConfig) => void): Promise<UnlistenFn> =>
+    listen<GlobalShortcutConfig>("shortcuts-changed", (e) => cb(e.payload)),
+
+  onScriptGroupsChanged: (cb: (groups: ScriptAbGroup[]) => void): Promise<UnlistenFn> =>
+    listen<ScriptAbGroup[]>("script-groups-changed", (e) => cb(e.payload)),
+
+  onTrayActiveScriptChanged: (cb: (runId: string | null) => void): Promise<UnlistenFn> =>
+    listen<string | null>("tray-active-script-changed", (e) => cb(e.payload)),
+
+  onTrayCycleItem: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("tray-cycle-item", () => cb()),
+
+  onTrayPopoverShown: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("tray-popover-shown", () => cb()),
+
+  onShortcutActionError: (cb: (err: string) => void): Promise<UnlistenFn> =>
+    listen<string>("shortcut-action-error", (e) => cb(e.payload)),
+
+  onTrayConfigChanged: (cb: (config: TrayPopoverConfig) => void): Promise<UnlistenFn> =>
+    listen<TrayPopoverConfig>("tray-config-changed", (e) => cb(e.payload)),
 };

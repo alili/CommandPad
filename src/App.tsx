@@ -4,10 +4,13 @@ import type {
   AppStoreData,
   CommandConfig,
   DashboardSnapshot,
+  GlobalShortcutConfig,
   LogLine,
   PackageManager,
   RunInstanceInfo,
+  ScriptAbGroup,
   StartCommandPayload,
+  TrayPopoverConfig,
 } from "./types";
 import { api } from "./lib/tauri";
 import { Sidebar, type ActiveNav } from "./components/Sidebar";
@@ -16,7 +19,10 @@ import { ProjectView } from "./components/ProjectView";
 import { CustomCommandsView } from "./components/CustomCommandsView";
 import { ConsoleDock } from "./components/ConsoleDock";
 import { CommandModal } from "./components/CommandModal";
+import { ScriptGroupModal } from "./components/ScriptGroupModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { RunWithArgsModal } from "./components/RunWithArgsModal";
+import { ColorLabelsModal } from "./components/ColorLabelsModal";
 
 const EMPTY_SNAPSHOT: DashboardSnapshot = {
   runs: [],
@@ -60,6 +66,10 @@ export function App() {
   // 弹窗与提示状态
   const [commandModalOpen, setCommandModalOpen] = useState(false);
   const [editingCommand, setEditingCommand] = useState<CommandConfig | null>(null);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<ScriptAbGroup | null>(null);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [colorLabelsModalOpen, setColorLabelsModalOpen] = useState(false);
   const [runArgsPayload, setRunArgsPayload] = useState<StartCommandPayload | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -181,7 +191,31 @@ export function App() {
             return next;
           });
         });
-        unlisteners.push(unMetrics);
+        const unColorLabels = await api.onColorLabelsChanged((colorLabels) => {
+          if (!mounted) return;
+          setStore((prev) => ({ ...prev, colorLabels }));
+        });
+        unlisteners.push(unMetrics, unColorLabels);
+
+        const unShortcuts = await api.onShortcutsChanged((shortcuts) => {
+          if (mounted) setStore((prev) => ({ ...prev, shortcuts }));
+        });
+        unlisteners.push(unShortcuts);
+
+        const unGroups = await api.onScriptGroupsChanged((scriptGroups) => {
+          if (mounted) setStore((prev) => ({ ...prev, scriptGroups }));
+        });
+        unlisteners.push(unGroups);
+
+        const unShortcutErr = await api.onShortcutActionError((err) => {
+          if (mounted) showError(err);
+        });
+        unlisteners.push(unShortcutErr);
+
+        const unTrayConfig = await api.onTrayConfigChanged((trayConfig) => {
+          if (mounted) setStore((prev) => ({ ...prev, trayConfig }));
+        });
+        unlisteners.push(unTrayConfig);
       } catch (err) {
         if (mounted) showError(err);
       }
@@ -467,6 +501,71 @@ export function App() {
     }
   };
 
+  const handleSaveShortcuts = async (next: GlobalShortcutConfig) => {
+    try {
+      const saved = await api.setShortcuts(next);
+      setStore((prev) => ({ ...prev, shortcuts: saved }));
+    } catch (err) {
+      showError(err);
+      const latest = await api.getStore().catch(() => null);
+      if (latest) setStore(latest);
+    }
+  };
+
+  const handleSaveScriptGroup = async (group: ScriptAbGroup) => {
+    try {
+      const saved = await api.saveScriptGroup(group);
+      setStore((prev) => {
+        const list = prev.scriptGroups ?? [];
+        const exists = list.some((g) => g.id === saved.id);
+        const scriptGroups = exists
+          ? list.map((g) => (g.id === saved.id ? saved : g))
+          : [...list, saved];
+        return { ...prev, scriptGroups };
+      });
+    } catch (err) {
+      showError(err);
+      const latest = await api.getStore().catch(() => null);
+      if (latest) setStore(latest);
+      throw err;
+    }
+  };
+
+  const handleDeleteScriptGroup = async (groupId: string) => {
+    try {
+      await api.deleteScriptGroup(groupId);
+      setStore((prev) => ({
+        ...prev,
+        scriptGroups: (prev.scriptGroups ?? []).filter((g) => g.id !== groupId),
+      }));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleToggleGroupAb = async (groupId: string) => {
+    try {
+      const groups = await api.toggleAbGroup(groupId);
+      setStore((prev) => ({ ...prev, scriptGroups: groups }));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleSaveTrayConfig = async (config: TrayPopoverConfig) => {
+    try {
+      const saved = await api.setTrayConfig(config);
+      setStore((prev) => ({ ...prev, trayConfig: saved }));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleSaveColorLabels = async (colorLabels: Record<string, string>) => {
+    const saved = await api.setColorLabels(colorLabels);
+    setStore((prev) => ({ ...prev, colorLabels: saved }));
+  };
+
   const selectedProject =
     activeNav.type === "project"
       ? store.projects.find((p) => p.id === activeNav.projectId)
@@ -478,15 +577,42 @@ export function App() {
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         projects={store.projects}
-        customCount={store.commands.length}
+        customCount={store.commands.length + (store.scriptGroups ?? []).length}
         runs={snapshot.runs}
         onImportProject={handleImportProject}
         onRefreshProject={handleRefreshProject}
         onDeleteProject={handleDeleteProject}
+        onRunProjectScript={(project, script) => {
+          const pm = project.packageManager;
+          const baseCmd =
+            pm === "yarn"
+              ? `yarn ${script.name}`
+              : pm === "pnpm"
+              ? `pnpm run ${script.name}`
+              : pm === "bun"
+              ? `bun run ${script.name}`
+              : `npm run ${script.name}`;
+          const trimmed = script.defaultArgs.trim();
+          const args = pm === "npm" && trimmed ? `-- ${trimmed}` : trimmed;
+          handleStartCommand({
+            sourceType: "package_script",
+            sourceId: `${project.id}::${script.name}`,
+            projectId: project.id,
+            projectName: project.name,
+            name: `${project.name}:${script.name}`,
+            command: baseCmd,
+            args,
+            cwd: project.path,
+            useShell: true,
+            env: [],
+          });
+        }}
+        onStopRun={handleStopRun}
         onNewCommand={() => {
           setEditingCommand(null);
           setCommandModalOpen(true);
         }}
+        onOpenShortcuts={() => setShortcutsModalOpen(true)}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         notifyOnFinish={store.notifyOnFinish ?? true}
@@ -531,7 +657,10 @@ export function App() {
           {activeNav.type === "custom" && (
             <CustomCommandsView
               commands={store.commands}
+              scriptGroups={store.scriptGroups ?? []}
               runs={snapshot.runs}
+              colorLabels={store.colorLabels}
+              onEditColorLabels={() => setColorLabelsModalOpen(true)}
               onNewCommand={() => {
                 setEditingCommand(null);
                 setCommandModalOpen(true);
@@ -547,6 +676,16 @@ export function App() {
               onRunWithArgs={(payload) => setRunArgsPayload(payload)}
               onStopRun={handleStopRun}
               onOpenConsole={openConsoleTab}
+              onNewGroup={() => {
+                setEditingGroup(null);
+                setGroupModalOpen(true);
+              }}
+              onEditGroup={(group) => {
+                setEditingGroup(group);
+                setGroupModalOpen(true);
+              }}
+              onDeleteGroup={handleDeleteScriptGroup}
+              onToggleGroup={handleToggleGroupAb}
             />
           )}
 
@@ -593,8 +732,46 @@ export function App() {
       <CommandModal
         open={commandModalOpen}
         initial={editingCommand}
+        colorLabels={store.colorLabels}
+        onEditColorLabels={() => setColorLabelsModalOpen(true)}
         onClose={() => setCommandModalOpen(false)}
         onSave={handleSaveCommand}
+      />
+
+      <ScriptGroupModal
+        open={groupModalOpen}
+        initial={editingGroup}
+        projects={store.projects}
+        onClose={() => setGroupModalOpen(false)}
+        onSave={handleSaveScriptGroup}
+      />
+
+      <ShortcutsModal
+        open={shortcutsModalOpen}
+        shortcuts={store.shortcuts ?? {}}
+        trayConfig={
+          store.trayConfig ?? {
+            showSearch: true,
+            showAbGroups: true,
+            showQuickLaunch: true,
+            inAppCycleKey: "Tab",
+            inAppCycleMode: "tab",
+            scriptShortcuts: [],
+          }
+        }
+        commands={store.commands}
+        scriptGroups={store.scriptGroups ?? []}
+        projects={store.projects}
+        onClose={() => setShortcutsModalOpen(false)}
+        onSaveShortcuts={handleSaveShortcuts}
+        onSaveTrayConfig={handleSaveTrayConfig}
+      />
+
+      <ColorLabelsModal
+        open={colorLabelsModalOpen}
+        colorLabels={store.colorLabels}
+        onClose={() => setColorLabelsModalOpen(false)}
+        onSave={handleSaveColorLabels}
       />
 
       <RunWithArgsModal

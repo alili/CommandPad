@@ -91,7 +91,23 @@ export const COMMAND_COLOR_PRESETS: CommandColorPreset[] = [
   },
 ];
 
-export function getCommandColor(colorId?: string | null): CommandColorPreset | null {
+export function getCommandColorPresets(
+  customLabels?: Record<string, string>
+): CommandColorPreset[] {
+  if (!customLabels) return COMMAND_COLOR_PRESETS;
+  return COMMAND_COLOR_PRESETS.map((preset) => {
+    const custom = customLabels[preset.id]?.trim();
+    return custom ? { ...preset, label: custom } : preset;
+  });
+}
+
+export function getCommandColor(
+  colorId?: string | null,
+  customLabels?: Record<string, string>
+): CommandColorPreset | null {
   if (!colorId) return null;
-  return COMMAND_COLOR_PRESETS.find((c) => c.id === colorId) ?? null;
+  const preset = COMMAND_COLOR_PRESETS.find((c) => c.id === colorId);
+  if (!preset) return null;
+  const custom = customLabels?.[preset.id]?.trim();
+  return custom ? { ...preset, label: custom } : preset;
 }

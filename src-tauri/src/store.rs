@@ -1,4 +1,7 @@
-use crate::models::{AppStoreData, CommandConfig, PackageManager, Project, ProjectScript};
+use crate::models::{
+    AppStoreData, CommandConfig, GlobalShortcutConfig, PackageManager, Project, ProjectScript,
+    ScriptAbGroup, TrayPopoverConfig,
+};
 use chrono::Utc;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -17,13 +20,16 @@ impl StoreManager {
         fs::create_dir_all(&app_data_dir)
             .map_err(|e| format!("创建应用数据目录失败: {}", e))?;
         let file_path = app_data_dir.join("commandpad_store.json");
-        let data = if file_path.exists() {
+        let mut data = if file_path.exists() {
             let content = fs::read_to_string(&file_path)
                 .map_err(|e| format!("读取持久化配置失败: {}", e))?;
             serde_json::from_str::<AppStoreData>(&content).unwrap_or_default()
         } else {
             AppStoreData::default()
         };
+        for grp in &mut data.script_groups {
+            grp.state = "idle".to_string();
+        }
 
         Ok(Self {
             file_path,
@@ -54,6 +60,28 @@ impl StoreManager {
         guard.notify_on_finish = enabled;
         self.persist_locked(&guard)?;
         Ok(enabled)
+    }
+
+    pub fn set_color_labels(
+        &self,
+        color_labels: HashMap<String, String>,
+    ) -> Result<HashMap<String, String>, String> {
+        let cleaned: HashMap<String, String> = color_labels
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_string();
+                let val = v.trim().to_string();
+                if key.is_empty() || val.is_empty() {
+                    None
+                } else {
+                    Some((key, val))
+                }
+            })
+            .collect();
+        let mut guard = self.data.lock().unwrap();
+        guard.color_labels = cleaned.clone();
+        self.persist_locked(&guard)?;
+        Ok(cleaned)
     }
 
     pub fn add_or_refresh_project(&self, dir_path: &str) -> Result<Project, String> {
@@ -206,6 +234,135 @@ impl StoreManager {
             return Err("未找到要删除的指令".to_string());
         }
         self.persist_locked(&guard)
+    }
+
+    pub fn set_shortcuts(
+        &self,
+        shortcuts: GlobalShortcutConfig,
+    ) -> Result<GlobalShortcutConfig, String> {
+        let clean = |v: Option<String>| -> Option<String> {
+            v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        };
+        let cleaned = GlobalShortcutConfig {
+            toggle_tray_popover: clean(shortcuts.toggle_tray_popover),
+            cycle_tray_script: clean(shortcuts.cycle_tray_script),
+            show_main_window: clean(shortcuts.show_main_window),
+            stop_all: clean(shortcuts.stop_all),
+        };
+        let mut guard = self.data.lock().unwrap();
+        guard.shortcuts = cleaned.clone();
+        self.persist_locked(&guard)?;
+        Ok(cleaned)
+    }
+
+    pub fn save_script_group(&self, mut group: ScriptAbGroup) -> Result<ScriptAbGroup, String> {
+        if group.name.trim().is_empty() {
+            return Err("指令名称不能为空".to_string());
+        }
+        if group.cwd.trim().is_empty() {
+            return Err("项目工作路径不能为空".to_string());
+        }
+        if group.start_command.trim().is_empty() {
+            return Err("启动脚本不能为空".to_string());
+        }
+        let clean_opt = |v: Option<String>| -> Option<String> {
+            v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        };
+        group.name = group.name.trim().to_string();
+        group.description = group.description.trim().to_string();
+        group.cwd = group.cwd.trim().to_string();
+        group.start_command = group.start_command.trim().to_string();
+        group.start_args = group.start_args.trim().to_string();
+        group.start_label = if group.start_label.trim().is_empty() {
+            "运行".to_string()
+        } else {
+            group.start_label.trim().to_string()
+        };
+        group.stop_command = group.stop_command.trim().to_string();
+        group.stop_args = group.stop_args.trim().to_string();
+        group.stop_label = if group.stop_label.trim().is_empty() {
+            "停止".to_string()
+        } else {
+            group.stop_label.trim().to_string()
+        };
+        group.toggle_shortcut = clean_opt(group.toggle_shortcut);
+        group.start_shortcut = clean_opt(group.start_shortcut);
+        group.stop_shortcut = clean_opt(group.stop_shortcut);
+
+        let now = Utc::now().timestamp_millis();
+        let mut guard = self.data.lock().unwrap();
+
+        if group.id.trim().is_empty() {
+            group.id = Uuid::new_v4().to_string();
+            group.state = "idle".to_string();
+            group.created_at = now;
+            group.updated_at = now;
+            guard.script_groups.push(group.clone());
+        } else if let Some(existing) = guard.script_groups.iter_mut().find(|g| g.id == group.id) {
+            group.created_at = existing.created_at;
+            group.state = existing.state.clone();
+            group.updated_at = now;
+            *existing = group.clone();
+        } else {
+            group.state = "idle".to_string();
+            group.created_at = now;
+            group.updated_at = now;
+            guard.script_groups.push(group.clone());
+        }
+
+        self.persist_locked(&guard)?;
+        Ok(group)
+    }
+
+    pub fn delete_script_group(&self, group_id: &str) -> Result<(), String> {
+        let mut guard = self.data.lock().unwrap();
+        let before = guard.script_groups.len();
+        guard.script_groups.retain(|g| g.id != group_id);
+        if guard.script_groups.len() == before {
+            return Err("未找到要删除的 AB 组".to_string());
+        }
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_script_group_state(
+        &self,
+        group_id: &str,
+        state: &str,
+    ) -> Result<Vec<ScriptAbGroup>, String> {
+        let mut guard = self.data.lock().unwrap();
+        if let Some(group) = guard.script_groups.iter_mut().find(|g| g.id == group_id) {
+            group.state = state.to_string();
+            group.updated_at = Utc::now().timestamp_millis();
+            self.persist_locked(&guard)?;
+        }
+        Ok(guard.script_groups.clone())
+    }
+
+    pub fn get_script_group(&self, group_id: &str) -> Option<ScriptAbGroup> {
+        let guard = self.data.lock().unwrap();
+        guard
+            .script_groups
+            .iter()
+            .find(|g| g.id == group_id)
+            .cloned()
+    }
+
+    pub fn set_tray_config(
+        &self,
+        mut config: TrayPopoverConfig,
+    ) -> Result<TrayPopoverConfig, String> {
+        if config.in_app_cycle_key.trim().is_empty() {
+            config.in_app_cycle_key = "Tab".to_string();
+        } else {
+            config.in_app_cycle_key = config.in_app_cycle_key.trim().to_string();
+        }
+        config.script_shortcuts.retain(|item| {
+            !item.shortcut.trim().is_empty() && !item.target_id.trim().is_empty()
+        });
+        let mut guard = self.data.lock().unwrap();
+        guard.tray_config = config.clone();
+        self.persist_locked(&guard)?;
+        Ok(config)
     }
 }
 

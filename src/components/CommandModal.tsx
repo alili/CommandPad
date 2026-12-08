@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from "react";
-import { Check, FolderOpen, Plus, Trash2, X } from "lucide-react";
+import { Check, FolderOpen, Plus, Tag, Trash2, X } from "lucide-react";
 import type { CommandConfig, EnvVar } from "../types";
 import { api } from "../lib/tauri";
-import { COMMAND_COLOR_PRESETS } from "../lib/commandColors";
+import { getCommandColorPresets } from "../lib/commandColors";
 
 interface CommandModalProps {
   open: boolean;
   initial?: CommandConfig | null;
+  colorLabels?: Record<string, string>;
+  onEditColorLabels?: () => void;
   onClose: () => void;
   onSave: (cmd: CommandConfig) => Promise<void>;
 }
@@ -14,6 +16,8 @@ interface CommandModalProps {
 export const CommandModal: React.FC<CommandModalProps> = ({
   open,
   initial,
+  colorLabels,
+  onEditColorLabels,
   onClose,
   onSave,
 }) => {
@@ -207,10 +211,22 @@ export const CommandModal: React.FC<CommandModalProps> = ({
 
           {/* 卡片颜色标签 */}
           <div>
-            <label className="block text-[11px] font-medium text-[var(--cp-text-secondary)] mb-1.5">
-              卡片颜色标签
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[11px] font-medium text-[var(--cp-text-secondary)]">
+                卡片颜色标签
+              </label>
+              {onEditColorLabels && (
+                <button
+                  type="button"
+                  onClick={onEditColorLabels}
+                  className="text-[11px] text-[var(--cp-accent-text)] hover:underline flex items-center gap-1"
+                >
+                  <Tag className="w-3 h-3" />
+                  自定义标签文字
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setColor(null)}
@@ -223,7 +239,7 @@ export const CommandModal: React.FC<CommandModalProps> = ({
               >
                 默认
               </button>
-              {COMMAND_COLOR_PRESETS.map((preset) => {
+              {getCommandColorPresets(colorLabels).map((preset) => {
                 const selected = color === preset.id;
                 return (
                   <button
@@ -231,13 +247,15 @@ export const CommandModal: React.FC<CommandModalProps> = ({
                     type="button"
                     onClick={() => setColor(preset.id)}
                     title={preset.label}
-                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform ${preset.dotClass} ${
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
                       selected
-                        ? "ring-2 ring-offset-2 ring-[var(--cp-text-primary)] ring-offset-[var(--cp-bg-surface)] scale-110"
-                        : "opacity-80 hover:opacity-100 hover:scale-105"
+                        ? `${preset.badgeClass} ring-1 ring-[var(--cp-text-primary)]/40`
+                        : "bg-[var(--cp-bg-elevated)] border-[var(--cp-border-subtle)] text-[var(--cp-text-secondary)] hover:text-[var(--cp-text-primary)] hover:border-[var(--cp-border-default)]"
                     }`}
                   >
-                    {selected && <Check className="w-3 h-3 text-white stroke-[3]" />}
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${preset.dotClass}`} />
+                    <span>{preset.label}</span>
+                    {selected && <Check className="w-3 h-3 shrink-0" />}
                   </button>
                 );
               })}
