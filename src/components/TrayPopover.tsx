@@ -190,7 +190,7 @@ type SearchResultItem =
 export const TrayPopover: React.FC = () => {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>(EMPTY_SNAPSHOT);
   const [store, setStore] = useState<AppStoreData>({ projects: [], commands: [] });
-  const [tab, setTab] = useState<PopoverTab>("running");
+  const [tab, setTab] = useState<PopoverTab>("launch");
   const [query, setQuery] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [activeTrayRunId, setActiveTrayRunId] = useState<string | null>(null);
@@ -273,6 +273,7 @@ export const TrayPopover: React.FC = () => {
         const unShown = await api.onTrayPopoverShown(() => {
           if (!mounted) return;
           setQuery("");
+          setTab("launch");
           setSelectedIndex(0);
           focusSearchInput();
         });
@@ -318,8 +319,9 @@ export const TrayPopover: React.FC = () => {
   );
 
   const visibleTabs = useMemo<PopoverTab[]>(() => {
-    const tabs: PopoverTab[] = ["running"];
+    const tabs: PopoverTab[] = [];
     if (trayConfig.showQuickLaunch) tabs.push("launch");
+    tabs.push("running");
     return tabs;
   }, [trayConfig.showQuickLaunch]);
 
@@ -1070,20 +1072,6 @@ export const TrayPopover: React.FC = () => {
       {!isSearching && (
         <div className="h-9 px-2.5 flex items-center justify-between border-b border-[var(--cp-border-subtle)] bg-[var(--cp-bg-surface)] shrink-0">
           <div className="flex items-center gap-1 text-[11px]">
-            <button
-              onClick={() => {
-                setTab("running");
-                setSelectedIndex(0);
-              }}
-              className={`px-2 py-1 rounded-md font-medium tabular-nums flex items-center gap-1 transition-colors ${
-                tab === "running"
-                  ? "bg-[var(--cp-accent-soft)] text-[var(--cp-accent-text)] border border-[var(--cp-accent-border)]"
-                  : "text-[var(--cp-text-muted)] hover:text-[var(--cp-text-primary)] hover:bg-[var(--cp-bg-subtle)]"
-              }`}
-            >
-              <Activity className="w-3 h-3" />
-              运行中 ({runningRuns.length})
-            </button>
             {trayConfig.showQuickLaunch && (
               <button
                 onClick={() => {
@@ -1100,6 +1088,20 @@ export const TrayPopover: React.FC = () => {
                 启动 ({launchItems.length})
               </button>
             )}
+            <button
+              onClick={() => {
+                setTab("running");
+                setSelectedIndex(0);
+              }}
+              className={`px-2 py-1 rounded-md font-medium tabular-nums flex items-center gap-1 transition-colors ${
+                tab === "running"
+                  ? "bg-[var(--cp-accent-soft)] text-[var(--cp-accent-text)] border border-[var(--cp-accent-border)]"
+                  : "text-[var(--cp-text-muted)] hover:text-[var(--cp-text-primary)] hover:bg-[var(--cp-bg-subtle)]"
+              }`}
+            >
+              <Activity className="w-3 h-3" />
+              运行中 ({runningRuns.length})
+            </button>
           </div>
 
           {snapshot.totalPorts > 0 && (
